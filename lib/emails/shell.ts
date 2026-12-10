@@ -62,7 +62,7 @@ export function emailShell(o: {
   const btn = contrast(t.accentColor, '#FFFFFF') >= 2.2 ? t.accentColor : INK
   const btnText = contrast('#FFFFFF', btn) >= contrast(INK, btn) ? '#FFFFFF' : INK
   const logo = o.profile?.logo_url
-    ? `<img src="${esc(o.profile.logo_url)}" width="40" height="40" alt="" style="display:block;width:40px;height:40px;object-fit:contain;margin:0 0 12px">`
+    ? `<img src="${esc(o.profile.logo_url)}" height="40" alt="" style="display:block;height:40px;width:auto;max-width:200px;margin:0 0 12px">`
     : ''
 
   return `<!DOCTYPE html>
