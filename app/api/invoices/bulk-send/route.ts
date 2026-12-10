@@ -2,13 +2,11 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createClient, createServiceClient } from '@/lib/supabase/server'
 import { getAccount, accountProfileClient } from '@/lib/account'
 import { checkRateLimit } from '@/lib/rate-limit'
-import { sendWhatsApp, isWhatsAppConfigured, barePhone, whatsAppErrorText } from '@/lib/whatsapp'
+import { isWhatsAppConfigured, barePhone, whatsAppErrorText } from '@/lib/whatsapp'
+import { invoiceMessage, sendInvoiceMessage } from '@/lib/invoice-whatsapp'
 import { scheduleRemindersOnSend } from '@/lib/reminder-schedule'
 import { canBulkSend } from '@/lib/plans'
 import { maintenanceOn, MAINTENANCE_MESSAGE } from '@/lib/maintenance'
-import { balanceDue } from '@/lib/payments'
-import { dayMonthYear } from '@/lib/format-date'
-import { billedForLabel } from '@/lib/billed-for'
 import { log, logError } from '@/lib/logger'
 import { isBusinessVerified, VERIFY_NEEDED_MSG } from '@/lib/verification'
 
@@ -20,6 +18,8 @@ export const maxDuration = 60
 // "Send the whole class on WhatsApp": each draft goes out from StagePay's own
 // WhatsApp number through the Cloud API, using the approved invoice template
 // (WHATSAPP_INVOICE_TEMPLATE), with a "View invoice" button to the public page.
+// With WHATSAPP_INVOICE_PDF_TEMPLATE set, the invoice PDF is attached too, and
+// the plain template is the fallback (lib/invoice-whatsapp.ts).
 //
 // What it guards against, in order:
 //  - Business plan only: every message costs StagePay money.
@@ -100,9 +100,6 @@ export async function POST(req: NextRequest) {
   const byId = new Map<string, Inv>((rows ?? []).map(r => [r.id, r as unknown as Inv]))
 
   const svc = createServiceClient()
-  const senderName = profile?.firm_name || profile?.name || 'Your service provider'
-  const appUrl = (process.env.NEXT_PUBLIC_APP_URL || '').replace(/\/$/, '')
-  const forLabel = billedForLabel(profile?.business_type)
 
   // Numbers StagePay's WhatsApp number already reached in the last 24h, across
   // every account: they share the number, and Meta's cap is per number.
@@ -148,17 +145,8 @@ export async function POST(req: NextRequest) {
       .insert({ invoice_id: id, user_id: account!.accountId, channel: 'whatsapp', recipient: phone, status: 'queued', batch_id: batchId, created_by: account!.userId })
       .select('id').single()
 
-    const sym    = inv.currency || 'P'
-    const amount = `${sym}${balanceDue(inv.total, inv.invoice_payments).toLocaleString('en', { minimumFractionDigits: 2 })}`
-    const due    = inv.due_date ? dayMonthYear(inv.due_date) : 'on receipt'
-    const about  = [inv.billed_for ? `${forLabel}: ${inv.billed_for}` : '', inv.project || ''].filter(Boolean).join(' · ') || 'see the invoice for details'
-    const link   = appUrl && inv.public_token ? `${appUrl}/invoice/${inv.public_token}` : appUrl
     try {
-      const res = await sendWhatsApp(phone, {
-        text: `Hello from ${senderName} 👋\n\nInvoice ${inv.invoice_number} for ${amount} is ready (${about}). It is due ${due}.\n\nView it here: ${link}\n\nThank you!`,
-        template: { name: templateName!, params: [senderName, inv.invoice_number, amount, about, due], buttonParams: inv.public_token ? [inv.public_token] : undefined },
-      })
-      const messageId = res?.messages?.[0]?.id ?? null
+      const { messageId } = await sendInvoiceMessage(phone, inv, invoiceMessage(inv, profile))
       if (sendRow?.id) await svc.from('invoice_sends').update({ status: 'sent', provider_message_id: messageId, updated_at: new Date().toISOString() }).eq('id', sendRow.id)
       await scheduleRemindersOnSend(account!.accountId, id, account!.userId)
       return { ...base, outcome: 'sent' }

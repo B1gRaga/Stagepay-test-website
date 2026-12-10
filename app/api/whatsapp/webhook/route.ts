@@ -3,6 +3,7 @@ import { log, logError } from '@/lib/logger'
 import { signatureValid } from '@/lib/whatsapp-webhook'
 import { createServiceClient } from '@/lib/supabase/server'
 import type { SendStatus } from '@/lib/supabase/types'
+import { MEDIA_FAILURE_CODES, invoiceMessage, sendInvoiceMessage } from '@/lib/invoice-whatsapp'
 
 // Meta calls this URL with delivery reports for the WhatsApp messages we send
 // (sent, delivered, read, failed) and with messages people send to our number.
@@ -10,6 +11,8 @@ import type { SendStatus } from '@/lib/supabase/types'
 // an invoice StagePay sent itself (a class sent in one tap) gets its
 // invoice_sends row moved to delivered / read / failed, so the invoice's
 // timeline can say so. Message text and full phone numbers are never logged.
+// If Meta could not fetch the PDF of an invoice sent with the PDF template, the
+// invoice goes again without the PDF, so the client still gets it.
 
 // Reports can arrive out of order (read before delivered); never move backwards.
 const RANK: Record<string, number> = { queued: 0, sent: 1, delivered: 2, read: 3, failed: 4 }
@@ -29,6 +32,41 @@ async function recordDelivery(s: Status) {
   } catch (err) {
     logError('whatsapp.delivery_record_failed', err, { messageId: s.id })
   }
+}
+
+// Meta accepted an invoice with the PDF attached, then couldn't fetch or attach
+// the file. Send it again with the plain template. Returns true when it handled
+// the report. The row is claimed first (its message id cleared), so a report
+// Meta delivers twice can't send the invoice twice.
+async function resendWithoutPdf(s: Status): Promise<boolean> {
+  const code = s.errors?.[0]?.code
+  if (s.status !== 'failed' || !s.id || !code || !MEDIA_FAILURE_CODES.has(code)) return false
+  const sb = createServiceClient()
+  const now = () => new Date().toISOString()
+  const { data: claimed } = await sb.from('invoice_sends')
+    .update({ provider_message_id: null, updated_at: now() })
+    .eq('provider_message_id', s.id).neq('status', 'failed')
+    .select('id, invoice_id, recipient').maybeSingle()
+  if (!claimed) return false
+
+  try {
+    const { data: inv } = await sb.from('invoices')
+      .select('user_id, status, invoice_number, total, currency, due_date, public_token, billed_for, project, invoice_payments(amount)')
+      .eq('id', claimed.invoice_id).single()
+    if (!inv || inv.status === 'paid' || inv.status === 'cancelled') {
+      await sb.from('invoice_sends').update({ status: 'failed', error: `${code} PDF could not be attached; not resent (invoice ${inv?.status ?? 'missing'})`, updated_at: now() }).eq('id', claimed.id)
+      return true
+    }
+    const { data: profile } = await sb.from('profiles').select('firm_name, name, business_type').eq('id', inv.user_id).single()
+    const { messageId } = await sendInvoiceMessage(claimed.recipient, inv, invoiceMessage(inv, profile), { withoutPdf: true })
+    await sb.from('invoice_sends').update({ status: 'sent', provider_message_id: messageId, error: null, updated_at: now() }).eq('id', claimed.id)
+    log('whatsapp.invoice_resent_without_pdf', { invoiceId: claimed.invoice_id, code })
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    await sb.from('invoice_sends').update({ status: 'failed', error: `${code} PDF could not be attached; resend failed: ${msg}`.slice(0, 500), updated_at: now() }).eq('id', claimed.id)
+    logError('whatsapp.invoice_resend_failed', err, { invoiceId: claimed.invoice_id, code })
+  }
+  return true
 }
 
 // Meta checks the URL once when it's saved in the app dashboard.
@@ -72,6 +110,7 @@ export async function POST(req: NextRequest) {
         } else {
           log('whatsapp.status', { ...base, status: s.status })
         }
+        if (await resendWithoutPdf(s)) continue
         await recordDelivery(s)
       }
 

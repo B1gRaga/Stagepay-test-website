@@ -19,6 +19,9 @@ export type WhatsAppTemplate = {
   // The variable part of a dynamic-URL button, e.g. the invoice's public token
   // for a "View invoice" button whose URL is https://getstagepay.co/invoice/{{1}}.
   buttonParams?: string[]
+  // A file for a template with a DOCUMENT header (the invoice PDF). Meta fetches
+  // the link itself when it sends, so it must be public and quick to answer.
+  document?: { link: string; filename: string }
 }
 
 export function isWhatsAppConfigured() {
@@ -79,6 +82,10 @@ export async function sendWhatsApp(
       name:     template.name,
       language: { code: process.env.WHATSAPP_TEMPLATE_LANG || 'en' },
       components: [
+        ...(template.document ? [{
+          type: 'header',
+          parameters: [{ type: 'document', document: { link: template.document.link, filename: template.document.filename } }],
+        }] : []),
         {
           type:       'body',
           parameters: template.params.map(p => ({ type: 'text', text: cleanParam(p) })),

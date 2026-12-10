@@ -38,8 +38,8 @@ export default async function InvoicePreviewPage({ params }: Params) {
     .in('status', ['sent', 'scheduled'])
     .order('send_at', { ascending: true })
 
-  // The latest message StagePay itself sent for this invoice (a class sent in
-  // one tap), with what WhatsApp reported back: delivered, read or failed.
+  // The latest message StagePay itself sent for this invoice (one-off or a class
+  // sent in one tap), with what WhatsApp reported back: delivered, read or failed.
   const { data: sends } = await supabase
     .from('invoice_sends')
     .select('status, error, created_at')

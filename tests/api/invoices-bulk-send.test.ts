@@ -92,6 +92,7 @@ describe('POST /api/invoices/bulk-send', () => {
     mockSchedule.mockClear(); mockRate.mockClear().mockResolvedValue(true)
     verified = true
     vi.stubEnv('WHATSAPP_INVOICE_TEMPLATE', 'invoice_ready')
+    vi.stubEnv('WHATSAPP_INVOICE_PDF_TEMPLATE', '')
     vi.stubEnv('NEXT_PUBLIC_APP_URL', 'https://getstagepay.co')
     vi.stubEnv('WHATSAPP_DAILY_RECIPIENTS', '250')
     vi.stubEnv('WHATSAPP_RESERVED_FOR_REMINDERS', '25')
@@ -154,6 +155,29 @@ describe('POST /api/invoices/bulk-send', () => {
     expect(inserts[0].row).toMatchObject({ invoice_id: 'a', user_id: 'acct-1', recipient: '26771234567', status: 'queued' })
     expect(updates.find(u => u.table === 'invoice_sends')?.row).toMatchObject({ status: 'sent', provider_message_id: 'wamid.1' })
     expect(mockSchedule).toHaveBeenCalledWith('acct-1', 'a', 'user-1')
+  })
+
+  it('attaches the invoice PDF when the PDF template is set', async () => {
+    vi.stubEnv('WHATSAPP_INVOICE_PDF_TEMPLATE', 'invoice_notice_pdf')
+    invoices = [draft('a', '71 234 567')]
+    const { POST } = await import('@/app/api/invoices/bulk-send/route')
+    const body = await (await POST(post(['a']))).json()
+    expect(body.sent).toBe(1)
+    expect(mockSend.mock.calls[0][1].template).toMatchObject({
+      name: 'invoice_notice_pdf', buttonParams: ['tok-a'],
+      document: { link: 'https://getstagepay.co/invoice/tok-a/pdf', filename: 'INV-a.pdf' },
+    })
+  })
+
+  it('still sends the invoice, without the PDF, when Meta refuses the PDF version', async () => {
+    vi.stubEnv('WHATSAPP_INVOICE_PDF_TEMPLATE', 'invoice_notice_pdf')
+    invoices = [draft('a', '71 234 567')]
+    mockSend.mockRejectedValueOnce(new Error('(#132001) Template name does not exist')).mockResolvedValueOnce({ messages: [{ id: 'wamid.2' }] })
+    const { POST } = await import('@/app/api/invoices/bulk-send/route')
+    const body = await (await POST(post(['a']))).json()
+    expect(body.results[0]).toMatchObject({ outcome: 'sent' })
+    expect(mockSend.mock.calls[1][1].template.name).toBe('invoice_ready')
+    expect(updates.find(u => u.table === 'invoice_sends')?.row).toMatchObject({ status: 'sent', provider_message_id: 'wamid.2' })
   })
 
   it('never sends an invoice twice: the second claim finds it already sent', async () => {

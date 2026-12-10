@@ -80,6 +80,46 @@ curl -X POST "https://graph.facebook.com/v23.0/<WABA_ID>/message_templates" \
 Utility templates are usually approved within minutes, sometimes up to 24 hours.
 Then on Vercel: `WHATSAPP_INVOICE_TEMPLATE=invoice_ready` (production) and redeploy.
 
+## Templates in use (2026-12-10)
+
+| Env var on Vercel | Template | What it sends |
+|---|---|---|
+| `WHATSAPP_INVOICE_TEMPLATE` | `invoice_notice` (Utility, approved) | Text, five values, "View invoice" button. Also the fallback. |
+| `WHATSAPP_INVOICE_PDF_TEMPLATE` | `invoice_notice_pdf` (Utility, submitted 2026-12-10, id 2401801753992328) | The same, with the invoice PDF attached as a document header. |
+
+`invoice_ready` (the first one) was approved as Marketing and is no longer used.
+
+## The invoice PDF in the same message
+
+`invoice_notice_pdf` has a **DOCUMENT header**, the same five body values and
+the same dynamic button (`https://getstagepay.co/invoice/{{1}}`). Its body:
+
+```
+Hello, {{1}} has issued invoice {{2}} for {{3}} ({{4}}). Payment is due {{5}}.
+
+The invoice is attached. Use the button below to view it online with the latest balance and payment details.
+```
+
+At send time the header carries the invoice's public PDF link,
+`https://getstagepay.co/invoice/<public_token>/pdf`, named `<invoice number>.pdf`.
+Meta fetches the file itself, so that route must stay public and quick.
+The code is in `lib/invoice-whatsapp.ts`, used by the one-off send, the class send and the webhook.
+
+- **Switching it on:** once Meta approves it, set
+  `WHATSAPP_INVOICE_PDF_TEMPLATE=invoice_notice_pdf` on Vercel (production) and
+  redeploy. Unset it to go back to text and button only.
+- **Fallback, at once:** if Meta refuses the PDF version, for example because the template is not
+  approved or a value was rejected, the invoice goes again straight away with
+  `WHATSAPP_INVOICE_TEMPLATE`. Refusals about the number or the pace (131026,
+  131056, rate limits, account problems) are not retried.
+- **Fallback, later:** if Meta accepts the message but then reports it could not
+  fetch or attach the PDF (131052, 131053), the webhook claims the
+  `invoice_sends` row and sends the invoice again without the PDF, once. A paid or
+  cancelled invoice is not resent.
+- **Sample file for review:** Meta needs a sample PDF, uploaded through the
+  Resumable Upload API on app 1467757111874663. The handle goes in
+  `example.header_handle`.
+
 ## Limits to know about
 
 - **Daily new recipients.** Meta caps how many *different* numbers a business

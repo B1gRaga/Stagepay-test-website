@@ -40,6 +40,18 @@ describe('sendWhatsApp token check', () => {
     await sendWhatsApp('71234567', { text: 'x', template: { name: 'payment_reminder', params: ['A'] } })
     expect(JSON.parse(fetchMock.mock.calls[1][1].body).template.components).toHaveLength(1)
   })
+
+  it('puts a document header first when the template carries the invoice PDF', async () => {
+    process.env.WHATSAPP_ACCESS_TOKEN = 'EAAGabc123'
+    const { sendWhatsApp } = await import('@/lib/whatsapp')
+    await sendWhatsApp('71234567', { text: 'x', template: {
+      name: 'invoice_notice_pdf', params: ['A'], buttonParams: ['tok'],
+      document: { link: 'https://getstagepay.co/invoice/tok/pdf', filename: 'INV-1.pdf' },
+    } })
+    const components = JSON.parse(fetchMock.mock.calls[0][1].body).template.components
+    expect(components[0]).toEqual({ type: 'header', parameters: [{ type: 'document', document: { link: 'https://getstagepay.co/invoice/tok/pdf', filename: 'INV-1.pdf' } }] })
+    expect(components.map((c: { type: string }) => c.type)).toEqual(['header', 'body', 'button'])
+  })
 })
 
 describe('barePhone', () => {

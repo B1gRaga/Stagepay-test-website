@@ -2,7 +2,9 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getAuthContext, createServiceClient } from '@/lib/supabase/server'
 import { resolveAccount, accountProfileClient } from '@/lib/account'
 import { checkRateLimit as rateLimit } from '@/lib/rate-limit'
-import { sendWhatsApp, isWhatsAppConfigured } from '@/lib/whatsapp'
+import { sendWhatsApp, isWhatsAppConfigured, barePhone as toBarePhone } from '@/lib/whatsapp'
+import { sendInvoiceMessage } from '@/lib/invoice-whatsapp'
+import { logError } from '@/lib/logger'
 import { dayMonthYear } from '@/lib/format-date'
 import { isBusinessVerified, VERIFY_NEEDED_MSG } from '@/lib/verification'
 import { canSendFromStagePay } from '@/lib/plans'
@@ -139,12 +141,22 @@ export async function POST(req: NextRequest) {
     // Business-initiated invoice sends need an approved template to deliver
     // outside the 24h window. Custom bodies (paid receipts, composed
     // messages) can't fit a template, so they go as free-form text.
+    // With WHATSAPP_INVOICE_PDF_TEMPLATE set, the invoice PDF goes in the same
+    // message, falling back to the plain template (lib/invoice-whatsapp.ts).
     const templateName = process.env.WHATSAPP_INVOICE_TEMPLATE
-    const template = templateName && !custom_body
-      ? { name: templateName, params: [senderName, dbInvoiceNumber, amountFormatted, 'see the invoice for details', dbDueDate || 'on receipt'], buttonParams: invoice.public_token ? [invoice.public_token] : undefined }
-      : null
-
-    await sendWhatsApp(barePhone, { text: body, template, documentUrl: pdfUrl })
+    if (templateName && !custom_body) {
+      const params = [senderName, dbInvoiceNumber, amountFormatted, 'see the invoice for details', dbDueDate || 'on receipt']
+      const { messageId } = await sendInvoiceMessage(barePhone, invoice, { params, text: body })
+      // Recorded like a class send, so the webhook can mark it delivered / read
+      // / failed, and resend it without the PDF if Meta couldn't attach it.
+      const { error: sendRowErr } = await createServiceClient().from('invoice_sends').insert({
+        invoice_id, user_id: account.accountId, channel: 'whatsapp', recipient: toBarePhone(to_phone),
+        status: 'sent', provider_message_id: messageId, created_by: account.userId,
+      })
+      if (sendRowErr) logError('whatsapp.send_record_failed', new Error(sendRowErr.message), { invoiceId: invoice_id })
+    } else {
+      await sendWhatsApp(barePhone, { text: body, documentUrl: pdfUrl })
+    }
 
     // Record the send on the invoice
     const { error: statusErr } = await supabase
