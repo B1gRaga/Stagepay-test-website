@@ -1,6 +1,6 @@
 import type { Metadata } from 'next'
 import Link from 'next/link'
-import { LogoFull } from '@/components/Logo'
+import { LegalShell, LEGAL_CONTACT as CONTACT } from '@/components/legal/LegalShell'
 import { activeProvider } from '@/lib/billing'
 
 export const metadata: Metadata = {
@@ -8,8 +8,7 @@ export const metadata: Metadata = {
   description: 'What StagePay collects, why, who else receives it, and how to have it changed or removed.',
 }
 
-const CONTACT = { whatsapp: '73998627', email: 'getstagepay@gmail.com' }
-const UPDATED = '15 November 2026'
+const UPDATED = '11 December 2026'
 
 // Every outside service that receives personal data. Keep this list in step
 // with the code: adding a service means adding a row here.
@@ -23,34 +22,6 @@ const SERVICES: { name: string; what: string; where: string }[] = [
   { name: 'Have I Been Pwned', what: 'Checks whether a new password has appeared in a data breach. Only the first 5 characters of a scrambled copy of the password are sent, never the password.', where: 'Outside Botswana' },
 ]
 
-const CSS = `
-.pv{--ink:#1F2A44;--amber:#F2A900;--paper:#FAF7F0;--paper-2:#F1ECE1;--white:#FFFFFF;--muted:#5B6475;--line:#E4DDCF;
-  background:var(--paper);color:var(--ink);font-family:var(--font-manrope),'Segoe UI',Arial,sans-serif;font-size:17px;line-height:1.6;min-height:100vh;-webkit-font-smoothing:antialiased}
-.pv *{box-sizing:border-box}
-.pv a{color:inherit;font-weight:700}
-.pv :focus-visible{outline:3px solid var(--amber);outline-offset:3px;border-radius:6px}
-.pv-top{border-bottom:1px solid var(--line);padding:0 16px}
-.pv-top div{max-width:760px;margin-inline:auto;height:64px;display:flex;align-items:center;justify-content:space-between;gap:16px}
-.pv-top svg{height:28px;width:auto;display:block}
-.pv-top a.back{font-size:15px;font-weight:600;text-decoration:none;color:var(--muted)}
-.pv main{max-width:760px;margin-inline:auto;padding:48px 16px 80px}
-.pv h1{font-size:clamp(32px,6vw,44px);font-weight:800;letter-spacing:-.02em;line-height:1.1;margin:0}
-.pv .updated{color:var(--muted);font-size:15px;margin:10px 0 0}
-.pv .lead{font-size:19px;margin:24px 0 0;max-width:62ch}
-.pv h2{font-size:22px;font-weight:800;letter-spacing:-.01em;margin:44px 0 10px}
-.pv p,.pv ul{margin:10px 0 0}
-.pv ul{padding-left:22px}
-.pv li{margin-top:6px}
-.pv .card{background:var(--white);border:1px solid var(--line);border-radius:16px;padding:6px 18px;margin-top:14px}
-.pv .svc{display:grid;grid-template-columns:150px minmax(0,1fr);gap:4px 16px;padding:14px 0;border-top:1px solid var(--line)}
-.pv .svc:first-child{border-top:0}
-.pv .svc b{font-size:16px}
-.pv .svc span{font-size:15px}
-.pv .svc small{display:block;color:var(--muted);font-size:14px;margin-top:2px}
-.pv .note{background:var(--paper-2);border-radius:12px;padding:14px 16px;font-size:15px;margin-top:14px}
-@media (max-width:560px){.pv .svc{grid-template-columns:1fr}}
-`
-
 export default function PrivacyPage() {
   // Whoever takes plan payments (lib/billing/provider.ts) is named here too.
   const pay = activeProvider()
@@ -59,16 +30,7 @@ export default function PrivacyPage() {
     { name: pay.name, what: 'Takes your plan payment on its own secure page. It handles your card or bank details; we never see them.', where: pay.where },
   ]
   return (
-    <div className="pv">
-      <style>{CSS}</style>
-      <header className="pv-top">
-        <div>
-          <Link href="/" aria-label="StagePay home"><LogoFull /></Link>
-          <Link href="/" className="back">Back to StagePay</Link>
-        </div>
-      </header>
-
-      <main>
+    <LegalShell current="/privacy">
         <h1>Privacy notice</h1>
         <p className="updated">Last updated {UPDATED}</p>
         <p className="lead">
@@ -104,14 +66,26 @@ export default function PrivacyPage() {
           You pay on {pay.name}&apos;s own page. We never see or store card numbers or mobile money PINs.</p>
         <p><b>Technical details:</b> your internet address, browser and device type, the pages you use, and error reports.</p>
 
-        <h2>Why we use it</h2>
+        <h2>Why we use it, and what allows us to</h2>
+        <p>The law only lets us use personal information for a reason it accepts. Ours are these:</p>
         <ul>
-          <li>To run your account and do what you ask: make invoices, send them by WhatsApp or email, and send reminders.</li>
-          <li>To tell you about your account: sign-in emails, password resets, a payment claimed by a client, and plan endings.</li>
-          <li>To message people on the waitlist on WhatsApp about the launch, only if they ticked the box to allow it.</li>
-          <li>To keep StagePay safe and working: stopping abuse, finding and fixing errors.</li>
-          <li>To understand how the website is used, so we can improve it.</li>
+          <li><b>To run your account and do what you ask:</b> make invoices, send them by WhatsApp or email, and send
+            reminders. <i>Allowed because</i> it is what you signed up for under our{' '}
+            <Link href="/terms">Terms of service</Link>.</li>
+          <li><b>To tell you about your account:</b> sign-in emails, password resets, a payment claimed by a client,
+            and plan endings. <i>Allowed because</i> the service can&apos;t work without them.</li>
+          <li><b>To check who you are</b> before you send from StagePay&apos;s WhatsApp number. <i>Allowed because</i> you
+            ask us to, and it protects your clients from fake invoices.</li>
+          <li><b>To message people on the waitlist</b> on WhatsApp about the launch. <i>Allowed because</i> they ticked
+            the box to agree. They can take that back at any time.</li>
+          <li><b>To keep StagePay safe and working:</b> stopping abuse, finding and fixing errors. <i>Allowed
+            because</i> it is needed to protect you, your clients and us, and some of it is required by law.</li>
+          <li><b>To understand how the website is used,</b> so we can improve it. <i>Allowed because</i> it helps us
+            improve StagePay, and we only count visits: we don&apos;t follow anyone across other sites.</li>
         </ul>
+        <p><b>Your clients&apos; details</b> are different. You decide what to enter and why, and we use them only for
+          you, on your instructions. The <Link href="/terms#your-clients">Terms of service</Link> set out how we look
+          after them for you.</p>
 
         <h2>Who else receives it</h2>
         <p>We use these services to run StagePay. Each one receives only what it needs for its job.</p>
@@ -151,7 +125,8 @@ export default function PrivacyPage() {
         <h2>Your choices</h2>
         <p>You can ask us to show you the information we hold about you, correct it, or delete it, and you can ask us to
           stop sending you messages. Email <a href={`mailto:${CONTACT.email}`}>{CONTACT.email}</a> and we&apos;ll reply
-          within 14 days. To close your account and delete its information, email us from the address you signed up with.</p>
+          within 14 days. To close your account and delete its information, email us from the address you signed up with. We delete it
+          within 30 days, apart from anything the law requires us to keep.</p>
         <p>If you&apos;re a client of a business that uses StagePay, that business decides what is on your invoice. Ask them
           first; we&apos;ll help them with your request.</p>
 
@@ -169,7 +144,6 @@ export default function PrivacyPage() {
           we&apos;ll tell account holders by email first.</p>
 
         <p className="note">StagePay is for businesses and is not for use by anyone under 18.</p>
-      </main>
-    </div>
+    </LegalShell>
   )
 }

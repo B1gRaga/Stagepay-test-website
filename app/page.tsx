@@ -373,6 +373,7 @@ p.wl-opt{font-size:13px;margin-top:6px}
 .lp footer{background:var(--ink-3);color:var(--on-ink-muted);font-size:14px;padding:28px clamp(20px,5vw,48px) calc(28px + 76px)}
 .lp footer .wrap{display:flex;flex-wrap:wrap;gap:12px 24px;align-items:center;justify-content:space-between}
 .lp footer a{color:var(--on-ink);font-weight:600;display:inline-flex;align-items:center;min-height:44px}
+.lp footer .legal{display:flex;flex-wrap:wrap;gap:0 24px}
 @media (min-width:900px){.lp footer{padding-block:28px}}
 
 /* sticky mobile cta */
@@ -1061,7 +1062,10 @@ export default function Home() {
       <footer>
         <div className="wrap">
           <span>© 2026 StagePay</span>
-          <a href="/privacy">Privacy notice</a>
+          <span className="legal">
+            <a href="/terms">Terms of service</a>
+            <a href="/privacy">Privacy notice</a>
+          </span>
         </div>
       </footer>
 

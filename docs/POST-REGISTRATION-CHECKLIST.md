@@ -16,7 +16,8 @@ Tick them off in order; the groups are roughly in the order they unblock each ot
 
 ## 2. Legal text on the product **(code, 1 day)**
 
-- [ ] Add a /terms page (there is none yet) and name the legal entity, registration number and registered address on it, on /privacy and in the landing footer, which today only says "© 2026 StagePay".
+- [ ] /terms exists (2026-12-11). Fill in `COMPANY` and `COMPANY_NUMBER` at the top of `app/terms/page.tsx`, name the company on /privacy too, and change the landing footer's "© 2026 StagePay" to the company name. Have a local adviser read /terms (refunds, liability cap, the client-data section) before launch.
+- [ ] After any dependency change, run `node scripts/gen-licences.mjs` so /licences stays current.
 - [ ] Put the same details on billing receipts and the subscription emails.
 - [ ] If VAT-registered: show VAT on subscription receipts and decide whether listed prices include it.
 

@@ -137,6 +137,11 @@ export default function SignupPage() {
           <button type="submit" disabled={loading || !businessType} className="ac-btn">
             {loading ? <><Spinner /> Creating account…</> : 'Create free account'}
           </button>
+          <p className="ac-hint">
+            By creating an account you agree to the{' '}
+            <a className="ac-link" href="/terms" target="_blank" rel="noopener">Terms of service</a> and{' '}
+            <a className="ac-link" href="/privacy" target="_blank" rel="noopener">Privacy notice</a>.
+          </p>
         </form>
       )}
 
