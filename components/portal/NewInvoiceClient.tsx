@@ -1371,8 +1371,8 @@ export default function NewInvoiceClient({
                       </button>
                     </div>
                   )}
-                  {stagePaySend === 'verify' && <p className="sec-sub" style={{ fontSize: 13, marginTop: 8 }}>To send from StagePay’s number, verify your business first. <Link href="/settings?panel=verify">Verify now</Link></p>}
-                  {stagePaySend === 'plan' && <p className="sec-sub" style={{ fontSize: 13, marginTop: 8 }}>Sending from StagePay’s number comes with Pro and Business. <Link href="/settings?panel=plan">See plans</Link></p>}
+                  {stagePaySend === 'verify' && <p className="sec-sub" style={{ fontSize: 13, margin: '0 0 12px' }}>To send from StagePay’s number, verify your business first. <Link href="/settings?panel=verify">Verify now</Link></p>}
+                  {stagePaySend === 'plan' && <p className="sec-sub" style={{ fontSize: 13, margin: '0 0 12px' }}>Sending from StagePay’s number comes with Pro and Business. <Link href="/settings?panel=plan">See plans</Link></p>}
                   {waVia === 'stagepay' ? (
                     <>
                       <label className="lbl" htmlFor="ni-send-phone-sp">Their WhatsApp number</label>
