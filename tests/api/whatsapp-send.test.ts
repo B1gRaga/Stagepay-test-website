@@ -94,6 +94,32 @@ describe('POST /api/whatsapp/send', () => {
     expect(mockSchedule).not.toHaveBeenCalled()
   })
 
+  it('sends a paid invoice as a receipt with the receipt template and PDF, without touching its status', async () => {
+    vi.stubEnv('WHATSAPP_RECEIPT_TEMPLATE', 'payment_receipt')
+    vi.stubEnv('WHATSAPP_RECEIPT_PDF_TEMPLATE', 'payment_receipt_pdf')
+    invoice.status = 'paid'
+    invoice.total = 855
+    invoice.invoice_payments = [{ amount: 855, paid_on: '2026-10-30', note: 'Cash' }]
+    const res = await POST(post({ invoice_id: 'inv-1', to_phone: '75406331' }))
+    expect(res.status).toBe(200)
+    expect(mockSend.mock.calls[0][1].template).toMatchObject({
+      name: 'payment_receipt_pdf', buttonParams: ['tok42'],
+      params: ['Thuto Tuition Centre', 'P855.00', 'INV-202612-042', 'paid 30 Oct 2026 by Cash'],
+      document: { link: 'https://getstagepay.co/invoice/tok42/pdf', filename: 'Receipt INV-202612-042.pdf' },
+    })
+    expect(sendsInserted[0]).toMatchObject({ provider_message_id: 'wamid.42' })
+    expect(invoiceUpdates).toHaveLength(0)
+    expect(mockSchedule).not.toHaveBeenCalled()
+  })
+
+  it('refuses a receipt from StagePay’s number until the receipt template is switched on', async () => {
+    vi.stubEnv('WHATSAPP_RECEIPT_TEMPLATE', '')
+    invoice.status = 'paid'
+    const res = await POST(post({ invoice_id: 'inv-1', to_phone: '75406331' }))
+    expect(res.status).toBe(503)
+    expect(mockSend).not.toHaveBeenCalled()
+  })
+
   it('refuses a cancelled invoice', async () => {
     invoice.status = 'cancelled'
     const res = await POST(post({ invoice_id: 'inv-1', to_phone: '75406331' }))

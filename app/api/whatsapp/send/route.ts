@@ -3,7 +3,7 @@ import { getAuthContext, createServiceClient } from '@/lib/supabase/server'
 import { resolveAccount, accountProfileClient } from '@/lib/account'
 import { checkRateLimit as rateLimit } from '@/lib/rate-limit'
 import { sendWhatsApp, isWhatsAppConfigured, barePhone as toBarePhone } from '@/lib/whatsapp'
-import { sendInvoiceMessage, invoiceMessage } from '@/lib/invoice-whatsapp'
+import { sendInvoiceMessage, invoiceMessage, sendReceiptMessage, receiptMessage, receiptsConfigured } from '@/lib/invoice-whatsapp'
 import { scheduleRemindersOnSend } from '@/lib/reminder-schedule'
 import { logError } from '@/lib/logger'
 import { dayMonthYear } from '@/lib/format-date'
@@ -54,13 +54,18 @@ export async function POST(req: NextRequest) {
   // attacker-controlled and bypass the ownership check.
   const { data: invoice } = await supabase
     .from('invoices')
-    .select('id, status, invoice_number, client_name, total, currency, due_date, public_token, billed_for, project, invoice_payments(amount)')
+    .select('id, status, invoice_number, client_name, total, currency, due_date, public_token, billed_for, project, invoice_payments(amount, paid_on, note)')
     .eq('id', invoice_id)
     .eq('user_id', account.accountId)
     .single()
 
   if (!invoice) return NextResponse.json({ error: 'Invoice not found' }, { status: 404 })
   if (invoice.status === 'cancelled') return NextResponse.json({ error: 'This invoice was cancelled.' }, { status: 400 })
+  // A paid invoice goes as a receipt, which needs its own approved template.
+  const receipt = invoice.status === 'paid' && !custom_body
+  if (receipt && !receiptsConfigured()) {
+    return NextResponse.json({ error: 'Receipts can’t go from StagePay’s number yet. Send it from your own WhatsApp.' }, { status: 503 })
+  }
 
   const { data: profile } = await (await accountProfileClient(account))
     .from('profiles')
@@ -146,7 +151,15 @@ export async function POST(req: NextRequest) {
     // With WHATSAPP_INVOICE_PDF_TEMPLATE set, the invoice PDF goes in the same
     // message, falling back to the plain template (lib/invoice-whatsapp.ts).
     const templateName = process.env.WHATSAPP_INVOICE_TEMPLATE
-    if (templateName && !custom_body) {
+    if (receipt) {
+      const { params, text } = receiptMessage(invoice, profile)
+      const { messageId } = await sendReceiptMessage(barePhone, invoice, { params, text })
+      const { error: sendRowErr } = await createServiceClient().from('invoice_sends').insert({
+        invoice_id, user_id: account.accountId, channel: 'whatsapp', recipient: toBarePhone(to_phone),
+        status: 'sent', provider_message_id: messageId, created_by: account.userId,
+      })
+      if (sendRowErr) logError('whatsapp.send_record_failed', new Error(sendRowErr.message), { invoiceId: invoice_id })
+    } else if (templateName && !custom_body) {
       // Same five values as a class send: who, number, what's owed, what it's for, when.
       const { params, text } = invoiceMessage(invoice, profile)
       const { messageId } = await sendInvoiceMessage(barePhone, invoice, { params, text })

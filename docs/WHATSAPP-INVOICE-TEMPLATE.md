@@ -140,3 +140,28 @@ The code is in `lib/invoice-whatsapp.ts`, used by the one-off send, the class se
 - **Delivery reports** arrive later through the webhook (`/api/whatsapp/webhook`)
   and update `invoice_sends`, which the invoice's timeline shows as
   "Sent on WhatsApp · Delivered / Read" or "WhatsApp could not deliver it".
+
+## Receipts from StagePay's number
+
+Submitted 2026-12-27 to WABA 1659697292613782, both **Utility**, language `en`,
+with the same dynamic button (`View receipt` → `https://getstagepay.co/invoice/{{1}}`):
+
+| Env var | Template | Notes |
+|---|---|---|
+| `WHATSAPP_RECEIPT_PDF_TEMPLATE` | `payment_receipt_pdf` (id 1876483909939330) | DOCUMENT header: the paid PDF, named `Receipt <number>.pdf`. |
+| `WHATSAPP_RECEIPT_TEMPLATE` | `payment_receipt` (id 1136612499412122) | Text and button; the fallback, and the switch. |
+
+Body (the PDF version says "Your receipt is attached…"):
+
+```
+Hello, {{1}} has received your payment of {{2}} for invoice {{3}} ({{4}}). Thank you.
+```
+
+`{{4}}` is "paid 30 Oct 2026 by Cash" from the last payment's date and note
+(`receiptMessage` in `lib/invoice-whatsapp.ts`). The sample PDF uploaded for
+review was the test account's made-up invoice INV-202610-001.
+
+**Switching it on:** once Meta approves them, set both env vars on Vercel
+(production) and redeploy. Until `WHATSAPP_RECEIPT_TEMPLATE` is set, the invoice
+page offers StagePay's number only for unpaid invoices and receipts go from the
+person's own WhatsApp; the send route answers 503 for a paid invoice.

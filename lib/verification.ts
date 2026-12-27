@@ -41,7 +41,12 @@ export async function getVerification(accountId: string): Promise<Verification> 
 }
 
 export async function isBusinessVerified(accountId: string): Promise<boolean> {
-  return (await getVerification(accountId)).status === 'approved'
+  if ((await getVerification(accountId)).status === 'approved') return true
+  // StagePay's own account(s): an owner whose sign-in email is on the staff
+  // list (STAGEPAY_ADMIN_EMAILS) is StagePay itself and needs no proof.
+  if (!(process.env.STAGEPAY_ADMIN_EMAILS || '').trim()) return false
+  const { data } = await createServiceClient().from('profiles').select('email').eq('id', accountId).maybeSingle()
+  return isStagePayAdmin(data?.email)
 }
 
 /** StagePay staff who review verifications: STAGEPAY_ADMIN_EMAILS="a@x.com,b@y.com" */

@@ -5,6 +5,7 @@ import InvoicePreviewClient from '@/components/portal/InvoicePreviewClient'
 import { stagePaySendState } from '@/lib/plans'
 import { isBusinessVerified } from '@/lib/verification'
 import { isWhatsAppConfigured } from '@/lib/whatsapp'
+import { receiptsConfigured } from '@/lib/invoice-whatsapp'
 
 type Params = { params: Promise<{ id: string }> }
 
@@ -64,5 +65,5 @@ export default async function InvoicePreviewPage({ params }: Params) {
     configured: isWhatsAppConfigured() && !!process.env.WHATSAPP_INVOICE_TEMPLATE,
     plan: profile?.plan,
     verified: await isBusinessVerified(account.accountId),
-  })} />
+  })} stagePayReceipts={receiptsConfigured()} />
 }

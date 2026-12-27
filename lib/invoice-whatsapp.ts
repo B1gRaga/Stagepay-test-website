@@ -85,15 +85,76 @@ export async function sendInvoiceMessage(
   message: { params: string[]; text: string },
   opts: { withoutPdf?: boolean } = {},
 ): Promise<InvoiceSendResult> {
-  const plainName = process.env.WHATSAPP_INVOICE_TEMPLATE || ''
-  const pdfName   = process.env.WHATSAPP_INVOICE_PDF_TEMPLATE || ''
+  return sendWithPdfFallback(phone, inv, message, {
+    plainName: process.env.WHATSAPP_INVOICE_TEMPLATE || '',
+    pdfName:   process.env.WHATSAPP_INVOICE_PDF_TEMPLATE || '',
+    envName:   'WHATSAPP_INVOICE_TEMPLATE',
+    withoutPdf: opts.withoutPdf,
+  })
+}
+
+// ── Receipts ────────────────────────────────────────────────────────────────
+// A paid invoice's receipt from StagePay's number. Two approved templates take
+// four body values (who, amount, invoice number, "paid 30 Oct 2026 by Cash")
+// and a "View receipt" button to the public page, like invoices:
+//   WHATSAPP_RECEIPT_PDF_TEMPLATE  with the receipt PDF (payment_receipt_pdf)
+//   WHATSAPP_RECEIPT_TEMPLATE      text and button (payment_receipt)
+// Without WHATSAPP_RECEIPT_TEMPLATE, receipts go from the person's own WhatsApp.
+
+export function receiptsConfigured() {
+  return !!process.env.WHATSAPP_RECEIPT_TEMPLATE
+}
+
+export type ReceiptForMessage = {
+  invoice_number: string
+  total: number
+  currency: string | null
+  public_token: string | null
+  invoice_payments?: { amount: number; paid_on?: string | null; note?: string | null }[] | null
+}
+
+/** The four body values ({{1}}..{{4}}) and a free-form fallback text. */
+export function receiptMessage(inv: ReceiptForMessage, profile: SenderForMessage | null | undefined) {
+  const senderName = senderNameOf(profile)
+  const amount = `${inv.currency || 'P'}${Number(inv.total).toLocaleString('en', { minimumFractionDigits: 2 })}`
+  const last = [...(inv.invoice_payments ?? [])].filter(p => p.paid_on).sort((a, b) => String(a.paid_on).localeCompare(String(b.paid_on))).pop()
+  const when = last?.paid_on ? `paid ${dayMonthYear(last.paid_on)}` : 'paid in full'
+  const how = last?.note?.trim() ? ` by ${last.note.trim()}` : ''
+  const appUrl = appBaseUrl()
+  const link = appUrl && inv.public_token ? `${appUrl}/invoice/${inv.public_token}` : appUrl
+  return {
+    params: [senderName, amount, inv.invoice_number, `${when}${how}`.slice(0, 60)],
+    text: `Hello, ${senderName} has received your payment of ${amount} for invoice ${inv.invoice_number} (${when}${how}). Thank you.\n\nYour receipt: ${link}`,
+  }
+}
+
+export async function sendReceiptMessage(
+  phone: string,
+  inv: { invoice_number: string; public_token: string | null },
+  message: { params: string[]; text: string },
+): Promise<InvoiceSendResult> {
+  return sendWithPdfFallback(phone, inv, message, {
+    plainName: process.env.WHATSAPP_RECEIPT_TEMPLATE || '',
+    pdfName:   process.env.WHATSAPP_RECEIPT_PDF_TEMPLATE || '',
+    envName:   'WHATSAPP_RECEIPT_TEMPLATE',
+    receipt:   true,
+  })
+}
+
+async function sendWithPdfFallback(
+  phone: string,
+  inv: { invoice_number: string; public_token: string | null },
+  message: { params: string[]; text: string },
+  t: { plainName: string; pdfName: string; envName: string; withoutPdf?: boolean; receipt?: boolean },
+): Promise<InvoiceSendResult> {
+  const { plainName, pdfName } = t
   const appUrl    = appBaseUrl()
   const buttonParams = inv.public_token ? [inv.public_token] : undefined
 
-  if (pdfName && inv.public_token && appUrl && !opts.withoutPdf) {
+  if (pdfName && inv.public_token && appUrl && !t.withoutPdf) {
     const template: WhatsAppTemplate = {
       name: pdfName, params: message.params, buttonParams,
-      document: { link: `${appUrl}/invoice/${inv.public_token}/pdf`, filename: `${inv.invoice_number || 'invoice'}.pdf` },
+      document: { link: `${appUrl}/invoice/${inv.public_token}/pdf`, filename: `${t.receipt ? 'Receipt ' : ''}${inv.invoice_number || 'invoice'}.pdf` },
     }
     try {
       const res = await sendWhatsApp(phone, { text: message.text, template })
@@ -105,7 +166,7 @@ export async function sendInvoiceMessage(
     }
   }
 
-  if (!plainName) throw new Error('WHATSAPP_INVOICE_TEMPLATE is not set')
+  if (!plainName) throw new Error(`${t.envName} is not set`)
   const res = await sendWhatsApp(phone, { text: message.text, template: { name: plainName, params: message.params, buttonParams } })
   return { messageId: res?.messages?.[0]?.id ?? null, withPdf: false }
 }

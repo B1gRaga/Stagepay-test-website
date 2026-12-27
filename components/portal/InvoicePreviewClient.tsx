@@ -238,7 +238,7 @@ function timeline(inv: PreviewInvoice, reminders: InvoiceReminder[], createdBy?:
   return steps
 }
 
-export default function InvoicePreviewClient({ invoice: initial, reminders = [], payments: initialPayments = [], delivery = null, createdBy = null, businessType = null, stagePaySend = 'off' }: { invoice: PreviewInvoice; reminders?: InvoiceReminder[]; payments?: InvoicePayment[]; delivery?: InvoiceDelivery | null; createdBy?: string | null; businessType?: string | null; stagePaySend?: 'ok' | 'plan' | 'verify' | 'off' }) {
+export default function InvoicePreviewClient({ invoice: initial, reminders = [], payments: initialPayments = [], delivery = null, createdBy = null, businessType = null, stagePaySend = 'off', stagePayReceipts = false }: { invoice: PreviewInvoice; reminders?: InvoiceReminder[]; payments?: InvoicePayment[]; delivery?: InvoiceDelivery | null; createdBy?: string | null; businessType?: string | null; stagePaySend?: 'ok' | 'plan' | 'verify' | 'off'; stagePayReceipts?: boolean }) {
   const router = useRouter()
   const [invoice, setInvoice] = useState(initial)
   const [panel, setPanel] = useState<'email' | 'whatsapp' | 'payment' | null>(null)
@@ -325,11 +325,12 @@ export default function InvoicePreviewClient({ invoice: initial, reminders = [],
 
   // Once an invoice is paid, Email/WhatsApp forward a paid receipt instead of the original invoice.
   const paidMode = invoice.status === 'paid'
-  // An unpaid invoice can go from StagePay's number (approved template with the
-  // PDF and a View button). A paid receipt can't: there is no receipt template,
-  // so receipts always go from the person's own WhatsApp.
-  const canStagePay = !paidMode && invoice.status !== 'cancelled' && stagePaySend !== 'off'
-  const [waVia, setWaVia] = useState<'stagepay' | 'own'>(stagePaySend === 'ok' && !paidMode ? 'stagepay' : 'own')
+  // An invoice can go from StagePay's number (approved template with the PDF
+  // and a View button). A paid one goes as a receipt, which needs the receipt
+  // template switched on (stagePayReceipts); until then receipts go from the
+  // person's own WhatsApp.
+  const canStagePay = invoice.status !== 'cancelled' && stagePaySend !== 'off' && (!paidMode || stagePayReceipts)
+  const [waVia, setWaVia] = useState<'stagepay' | 'own'>(stagePaySend === 'ok' && (!paidMode || stagePayReceipts) ? 'stagepay' : 'own')
   const viaStagePay = canStagePay && waVia === 'stagepay'
 
   // On phones the PDF itself is shared through the share menu; linkOnly after a failed share.
@@ -693,10 +694,10 @@ export default function InvoicePreviewClient({ invoice: initial, reminders = [],
             {canStagePay && stagePaySend === 'plan' && <p className="panel-note">Sending from StagePay’s number comes with Pro and Business. <Link href="/settings?panel=plan">See plans</Link></p>}
             {viaStagePay ? (
               <>
-                <label htmlFor="wa-to-sp">Send to WhatsApp number</label>
+                <label htmlFor="wa-to-sp">{paidMode ? 'Send the receipt to WhatsApp number' : 'Send to WhatsApp number'}</label>
                 <div className="panel-row">
                   <input id="wa-to-sp" className="panel-input" type="tel" value={sendPhone} onChange={e => setSendPhone(e.target.value)} placeholder="+267 71 234 567" autoFocus />
-                  <button type="button" className="btn primary press" onClick={sendFromStagePay} disabled={sending || !sendPhone}>{sending ? 'Sending…' : 'Send on WhatsApp'}</button>
+                  <button type="button" className="btn primary press" onClick={sendFromStagePay} disabled={sending || !sendPhone}>{sending ? 'Sending…' : paidMode ? 'Send receipt' : 'Send on WhatsApp'}</button>
                 </div>
               </>
             ) : pdfShared ? (
