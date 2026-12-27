@@ -2,6 +2,9 @@ import { redirect, notFound } from 'next/navigation'
 import { createClient, createServiceClient } from '@/lib/supabase/server'
 import { getAccount, accountProfileClient } from '@/lib/account'
 import InvoicePreviewClient from '@/components/portal/InvoicePreviewClient'
+import { stagePaySendState } from '@/lib/plans'
+import { isBusinessVerified } from '@/lib/verification'
+import { isWhatsAppConfigured } from '@/lib/whatsapp'
 
 type Params = { params: Promise<{ id: string }> }
 
@@ -28,7 +31,7 @@ export default async function InvoicePreviewPage({ params }: Params) {
     .order('created_at', { ascending: true })
 
   // The business type names the invoice's "billed for" line (Student, Project).
-  const { data: profile } = await (await accountProfileClient(account)).from('profiles').select('business_type').eq('id', account.accountId).single()
+  const { data: profile } = await (await accountProfileClient(account)).from('profiles').select('business_type, plan').eq('id', account.accountId).single()
 
   // Sent and upcoming reminders feed the invoice's timeline.
   const { data: reminders } = await supabase
@@ -57,5 +60,9 @@ export default async function InvoicePreviewPage({ params }: Params) {
     createdBy = person?.name || person?.email || 'a team member'
   }
 
-  return <InvoicePreviewClient invoice={invoice} reminders={reminders ?? []} payments={payments ?? []} delivery={delivery} createdBy={createdBy} businessType={profile?.business_type ?? null} />
+  return <InvoicePreviewClient invoice={invoice} reminders={reminders ?? []} payments={payments ?? []} delivery={delivery} createdBy={createdBy} businessType={profile?.business_type ?? null} stagePaySend={stagePaySendState({
+    configured: isWhatsAppConfigured() && !!process.env.WHATSAPP_INVOICE_TEMPLATE,
+    plan: profile?.plan,
+    verified: await isBusinessVerified(account.accountId),
+  })} />
 }

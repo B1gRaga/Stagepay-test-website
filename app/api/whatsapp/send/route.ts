@@ -3,7 +3,8 @@ import { getAuthContext, createServiceClient } from '@/lib/supabase/server'
 import { resolveAccount, accountProfileClient } from '@/lib/account'
 import { checkRateLimit as rateLimit } from '@/lib/rate-limit'
 import { sendWhatsApp, isWhatsAppConfigured, barePhone as toBarePhone } from '@/lib/whatsapp'
-import { sendInvoiceMessage } from '@/lib/invoice-whatsapp'
+import { sendInvoiceMessage, invoiceMessage } from '@/lib/invoice-whatsapp'
+import { scheduleRemindersOnSend } from '@/lib/reminder-schedule'
 import { logError } from '@/lib/logger'
 import { dayMonthYear } from '@/lib/format-date'
 import { isBusinessVerified, VERIFY_NEEDED_MSG } from '@/lib/verification'
@@ -53,16 +54,17 @@ export async function POST(req: NextRequest) {
   // attacker-controlled and bypass the ownership check.
   const { data: invoice } = await supabase
     .from('invoices')
-    .select('id, status, invoice_number, client_name, total, currency, due_date, public_token')
+    .select('id, status, invoice_number, client_name, total, currency, due_date, public_token, billed_for, project, invoice_payments(amount)')
     .eq('id', invoice_id)
     .eq('user_id', account.accountId)
     .single()
 
   if (!invoice) return NextResponse.json({ error: 'Invoice not found' }, { status: 404 })
+  if (invoice.status === 'cancelled') return NextResponse.json({ error: 'This invoice was cancelled.' }, { status: 400 })
 
   const { data: profile } = await (await accountProfileClient(account))
     .from('profiles')
-    .select('firm_name, name, plan')
+    .select('firm_name, name, plan, business_type')
     .eq('id', account.accountId)
     .single()
 
@@ -145,8 +147,9 @@ export async function POST(req: NextRequest) {
     // message, falling back to the plain template (lib/invoice-whatsapp.ts).
     const templateName = process.env.WHATSAPP_INVOICE_TEMPLATE
     if (templateName && !custom_body) {
-      const params = [senderName, dbInvoiceNumber, amountFormatted, 'see the invoice for details', dbDueDate || 'on receipt']
-      const { messageId } = await sendInvoiceMessage(barePhone, invoice, { params, text: body })
+      // Same five values as a class send: who, number, what's owed, what it's for, when.
+      const { params, text } = invoiceMessage(invoice, profile)
+      const { messageId } = await sendInvoiceMessage(barePhone, invoice, { params, text })
       // Recorded like a class send, so the webhook can mark it delivered / read
       // / failed, and resend it without the PDF if Meta couldn't attach it.
       const { error: sendRowErr } = await createServiceClient().from('invoice_sends').insert({
@@ -158,12 +161,17 @@ export async function POST(req: NextRequest) {
       await sendWhatsApp(barePhone, { text: body, documentUrl: pdfUrl })
     }
 
-    // Record the send on the invoice
-    const { error: statusErr } = await supabase
-      .from('invoices')
-      .update({ status: invoice.status === 'draft' ? 'sent' : invoice.status })
-      .eq('id', invoice_id)
-    if (statusErr) console.error('[WhatsApp] invoice status update failed:', statusErr.message)
+    // Record the send on the invoice: the first send dates it, says it went
+    // from StagePay's number, and starts the reminders, as every other send does.
+    if (invoice.status === 'draft') {
+      const { error: statusErr } = await supabase
+        .from('invoices')
+        .update({ status: 'sent', sent_at: new Date().toISOString(), sent_via: 'whatsapp' })
+        .eq('id', invoice_id)
+        .eq('status', 'draft')
+      if (statusErr) console.error('[WhatsApp] invoice status update failed:', statusErr.message)
+      else await scheduleRemindersOnSend(account.accountId, invoice_id, account.userId)
+    }
 
     return NextResponse.json({ success: true })
   } catch(err: any) {

@@ -105,6 +105,14 @@ ${STATUS_CSS}
   .claim b{color:var(--t1);}
   .claim-btns{display:flex;gap:8px;flex-wrap:wrap;}
   .panel-note{font-size:14px;color:var(--t2);margin:0 0 10px;}
+  .via{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px;}
+  @media(max-width:560px){.via{grid-template-columns:1fr;}}
+  .via button{display:grid;gap:2px;text-align:left;padding:10px 12px;border-radius:10px;border:1px solid var(--line2);background:transparent;color:var(--t1);font:inherit;cursor:pointer;}
+  .via button b{font-size:14px;font-weight:700;}
+  .via button small{font-size:12.5px;color:var(--t2);}
+  .via button[aria-checked="true"]{border-color:var(--g);background:color-mix(in srgb,var(--g) 12%,transparent);}
+  .via button:disabled{opacity:.5;cursor:default;}
+  .via button:focus-visible{outline:2px solid var(--g);outline-offset:2px;}
   .panel-note b{color:var(--t1);}
   .panel-err{color:#E5484D;font-size:13px;margin-top:8px;}
   .panel-ok{color:var(--t1);font-size:13px;margin-top:8px;font-weight:600;}
@@ -230,7 +238,7 @@ function timeline(inv: PreviewInvoice, reminders: InvoiceReminder[], createdBy?:
   return steps
 }
 
-export default function InvoicePreviewClient({ invoice: initial, reminders = [], payments: initialPayments = [], delivery = null, createdBy = null, businessType = null }: { invoice: PreviewInvoice; reminders?: InvoiceReminder[]; payments?: InvoicePayment[]; delivery?: InvoiceDelivery | null; createdBy?: string | null; businessType?: string | null }) {
+export default function InvoicePreviewClient({ invoice: initial, reminders = [], payments: initialPayments = [], delivery = null, createdBy = null, businessType = null, stagePaySend = 'off' }: { invoice: PreviewInvoice; reminders?: InvoiceReminder[]; payments?: InvoicePayment[]; delivery?: InvoiceDelivery | null; createdBy?: string | null; businessType?: string | null; stagePaySend?: 'ok' | 'plan' | 'verify' | 'off' }) {
   const router = useRouter()
   const [invoice, setInvoice] = useState(initial)
   const [panel, setPanel] = useState<'email' | 'whatsapp' | 'payment' | null>(null)
@@ -317,12 +325,18 @@ export default function InvoicePreviewClient({ invoice: initial, reminders = [],
 
   // Once an invoice is paid, Email/WhatsApp forward a paid receipt instead of the original invoice.
   const paidMode = invoice.status === 'paid'
+  // An unpaid invoice can go from StagePay's number (approved template with the
+  // PDF and a View button). A paid receipt can't: there is no receipt template,
+  // so receipts always go from the person's own WhatsApp.
+  const canStagePay = !paidMode && invoice.status !== 'cancelled' && stagePaySend !== 'off'
+  const [waVia, setWaVia] = useState<'stagepay' | 'own'>(stagePaySend === 'ok' && !paidMode ? 'stagepay' : 'own')
+  const viaStagePay = canStagePay && waVia === 'stagepay'
 
   // On phones the PDF itself is shared through the share menu; linkOnly after a failed share.
   const [linkOnly, setLinkOnly] = useState(false)
   const [pdfShared, setPdfShared] = useState(false)
   const pdf = useSharablePdf(
-    panel === 'whatsapp' && !linkOnly ? `/api/invoices/${invoice.id}/pdf${paidMode ? '?paid=true' : ''}` : null,
+    panel === 'whatsapp' && !viaStagePay && !linkOnly ? `/api/invoices/${invoice.id}/pdf${paidMode ? '?paid=true' : ''}` : null,
     `${invoice.invoice_number}.pdf`,
   )
   const sharing = !!pdf.file || pdf.preparing
@@ -339,6 +353,28 @@ export default function InvoicePreviewClient({ invoice: initial, reminders = [],
       if (!res.ok) throw new Error(d.error || 'Failed to send email')
       setSendOk(true)
       if (invoice.status === 'draft') setInvoice(prev => ({ ...prev, status: 'sent' }))
+    } catch (e: any) {
+      setSendErr(e.message)
+    } finally {
+      setSending(false)
+    }
+  }
+
+  async function sendFromStagePay() {
+    setSendErr(''); setSendOk(false)
+    if (sendPhone.replace(/\D/g, '').length < 7) { setSendErr('Enter the number with country code, e.g. +267 71 234 567'); return }
+    setSending(true)
+    try {
+      const res = await fetch('/api/whatsapp/send', {
+        method: 'POST', credentials: 'include',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ invoice_id: invoice.id, to_phone: sendPhone }),
+      })
+      const d = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(d.error || 'WhatsApp couldn’t send it. Try again, or send it from your own WhatsApp.')
+      setSendOk(true)
+      if (invoice.status === 'draft') setInvoice(prev => ({ ...prev, status: 'sent', sent_via: 'whatsapp', sent_at: new Date().toISOString() }))
+      router.refresh()
     } catch (e: any) {
       setSendErr(e.message)
     } finally {
@@ -643,7 +679,27 @@ export default function InvoicePreviewClient({ invoice: initial, reminders = [],
 
         {panel === 'whatsapp' && (
           <div className="panel">
-            {pdfShared ? (
+            {canStagePay && (
+              <div className="via" role="radiogroup" aria-label="Send from">
+                <button type="button" role="radio" aria-checked={waVia === 'stagepay'} disabled={stagePaySend !== 'ok'} onClick={() => setWaVia('stagepay')}>
+                  <b>From StagePay’s WhatsApp</b><small>PDF and a View button, with delivered and read ticks</small>
+                </button>
+                <button type="button" role="radio" aria-checked={waVia === 'own'} onClick={() => setWaVia('own')}>
+                  <b>From my WhatsApp</b><small>Opens WhatsApp on this phone; you tap send</small>
+                </button>
+              </div>
+            )}
+            {canStagePay && stagePaySend === 'verify' && <p className="panel-note">To send from StagePay’s number, verify your business first. <Link href="/settings?panel=verify">Verify now</Link></p>}
+            {canStagePay && stagePaySend === 'plan' && <p className="panel-note">Sending from StagePay’s number comes with Pro and Business. <Link href="/settings?panel=plan">See plans</Link></p>}
+            {viaStagePay ? (
+              <>
+                <label htmlFor="wa-to-sp">Send to WhatsApp number</label>
+                <div className="panel-row">
+                  <input id="wa-to-sp" className="panel-input" type="tel" value={sendPhone} onChange={e => setSendPhone(e.target.value)} placeholder="+267 71 234 567" autoFocus />
+                  <button type="button" className="btn primary press" onClick={sendFromStagePay} disabled={sending || !sendPhone}>{sending ? 'Sending…' : 'Send on WhatsApp'}</button>
+                </div>
+              </>
+            ) : pdfShared ? (
               <>
                 <p className="panel-note">PDF shared. Now send the message, so it shows under the PDF in <b>{invoice.client_name}</b>’s chat.</p>
                 <div className="panel-row">
@@ -668,7 +724,7 @@ export default function InvoicePreviewClient({ invoice: initial, reminders = [],
               </>
             )}
             {sendErr && <div className="panel-err">{sendErr}</div>}
-            {sendOk && <div className="panel-ok">WhatsApp opened. Tap send there to deliver it.</div>}
+            {sendOk && <div className="panel-ok">{viaStagePay ? 'Sent from StagePay’s WhatsApp. You’ll see here when it’s delivered.' : 'WhatsApp opened. Tap send there to deliver it.'}</div>}
           </div>
         )}
         {panel === 'email' && (

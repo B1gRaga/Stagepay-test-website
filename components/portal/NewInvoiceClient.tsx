@@ -11,7 +11,7 @@ import { BILLED_FOR_MAX, billedForLabel, billedForPlaceholder, billedForWaLine }
 import { billsLearners } from '@/lib/business-types'
 import { PAYMENT_METHODS } from '@/lib/payments'
 import { dayMonthYear } from '@/lib/format-date'
-import { FREE_MONTHLY_LIMIT } from '@/lib/plans'
+import { FREE_MONTHLY_LIMIT, type StagePaySend } from '@/lib/plans'
 import { CURRENCIES } from '@/lib/currencies'
 import { hasVatNumber } from '@/lib/vat'
 
@@ -232,6 +232,13 @@ const CSS = `
   .tabs{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:4px;border-radius:11px;background:color-mix(in srgb,var(--t1) 6%,transparent);margin-bottom:14px;}
   .tabs button{height:36px;border:0;border-radius:8px;background:transparent;color:var(--t2);font:700 14px var(--font-manrope),sans-serif;cursor:pointer;}
   .tabs button[aria-pressed="true"]{background:var(--bg2);color:var(--t1);box-shadow:0 1px 2px rgba(0,0,0,.12);}
+  .via{display:grid;gap:8px;margin-bottom:12px;}
+  .via button{display:grid;gap:2px;text-align:left;padding:10px 12px;border-radius:10px;border:1px solid var(--line2);background:transparent;color:var(--t1);font:inherit;cursor:pointer;}
+  .via button b{font-size:14px;font-weight:700;}
+  .via button small{font-size:12.5px;color:var(--t2);}
+  .via button[aria-checked="true"]{border-color:var(--g);background:color-mix(in srgb,var(--g) 12%,transparent);}
+  .via button:disabled{opacity:.5;cursor:default;}
+  .via button:focus-visible{outline:2px solid var(--g);outline-offset:2px;}
   .send-done{display:flex;gap:12px;align-items:flex-start;padding:14px;border-radius:12px;background:color-mix(in srgb,var(--g) 14%,transparent);font-size:14px;color:var(--t1);}
   .send-done small{display:block;color:var(--t2);margin-top:2px;}
   .sheet-actions{display:flex;gap:8px;justify-content:flex-end;margin-top:16px;}
@@ -299,6 +306,7 @@ export default function NewInvoiceClient({
   knownItems = [],
   freeLeft = null,
   bulkSend = false,
+  stagePaySend = 'off',
   draftKey = null,
 }: {
   initialProfile: Profile | null
@@ -316,6 +324,8 @@ export default function NewInvoiceClient({
   initialClass?: string | null
   // The plan lets the whole class be sent on WhatsApp in one tap (from StagePay's number).
   bulkSend?: boolean
+  // Whether a single invoice can go from StagePay's WhatsApp number, or why not.
+  stagePaySend?: StagePaySend
 }) {
   const router = useRouter()
   const profile = initialProfile
@@ -395,6 +405,9 @@ export default function NewInvoiceClient({
 
   const [sendOpen,  setSendOpen]  = useState(false)
   const [channel,   setChannel]   = useState<'wa' | 'email'>('wa')
+  // WhatsApp from StagePay's number (Cloud API: PDF, View button, delivery ticks)
+  // or from the person's own phone (wa.me / share sheet). StagePay's by default when allowed.
+  const [waVia,     setWaVia]     = useState<'stagepay' | 'own'>(stagePaySend === 'ok' ? 'stagepay' : 'own')
   const [sendEmail, setSendEmail] = useState('')
   const [sendPhone, setSendPhone] = useState('')
   const [sending,   setSending]   = useState(false)
@@ -406,7 +419,7 @@ export default function NewInvoiceClient({
   const [linkOnly,  setLinkOnly]  = useState(false)
   const [pdfShared, setPdfShared] = useState(false)
   const pdf = useSharablePdf(
-    sendOpen && channel === 'wa' && savedInvoiceId && !linkOnly ? `/api/invoices/${savedInvoiceId}/pdf?rev=${pdfRev}` : null,
+    sendOpen && channel === 'wa' && waVia === 'own' && savedInvoiceId && !linkOnly ? `/api/invoices/${savedInvoiceId}/pdf?rev=${pdfRev}` : null,
     `${savedInvNum || 'invoice'}.pdf`,
   )
   const sharing = !!pdf.file || pdf.preparing
@@ -737,6 +750,33 @@ export default function NewInvoiceClient({
   async function handleSend() {
     if (!savedInvoiceId) return
     setSendError('')
+
+    // From StagePay's number: the server sends the approved template with the
+    // PDF and a View button, and records it so delivery shows on the invoice.
+    if (channel === 'wa' && waVia === 'stagepay') {
+      if (sendPhone.replace(/\D/g, '').length < 7) {
+        setSendError('Enter the number with country code, e.g. +267 71 234 567')
+        return
+      }
+      setSending(true)
+      try {
+        const res = await fetch('/api/whatsapp/send', {
+          method: 'POST', credentials: 'include',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ invoice_id: savedInvoiceId, to_phone: sendPhone }),
+        })
+        const d = await res.json().catch(() => ({}))
+        if (!res.ok) throw new Error(d.error || 'WhatsApp couldn’t send it. Try again, or send it from your own WhatsApp.')
+        setSendDone(true)
+        router.refresh()
+        setTimeout(() => { setSendOpen(false); router.push(`/invoices/${savedInvoiceId}`) }, 1800)
+      } catch (e: any) {
+        setSendError(e.message)
+      } finally {
+        setSending(false)
+      }
+      return
+    }
 
     // WhatsApp opens the user's own app via wa.me — window.open has to run
     // before any await or the browser treats it as a popup and blocks it.
@@ -1294,7 +1334,7 @@ export default function NewInvoiceClient({
             {sendDone ? (
               <div className="send-done" role="status">
                 <svg width="22" height="22" viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="8" fill="#F2A900"/><path d="M5.2 9.1l2.6 2.6 5.1-5.6" fill="none" stroke="#1F2A44" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"/></svg>
-                <span>{channel === 'email' ? 'Invoice sent!' : 'WhatsApp opened — tap send there'}<small>Taking you to the invoice…</small></span>
+                <span>{channel === 'email' ? 'Invoice sent!' : waVia === 'stagepay' ? `Sent on WhatsApp to ${clientName}` : 'WhatsApp opened — tap send there'}<small>Taking you to the invoice…</small></span>
               </div>
             ) : pdfShared ? (
               <>
@@ -1319,7 +1359,27 @@ export default function NewInvoiceClient({
                     <label className="lbl" htmlFor="ni-send-email">Their email</label>
                     <input id="ni-send-email" name="send_email" className="in" type="email" inputMode="email" value={sendEmail} onChange={e => setSendEmail(e.target.value)} placeholder="e.g. kefilwe@gmail.com" autoFocus />
                   </>
-                ) : sharing ? (
+                ) : (
+                  <>
+                  {stagePaySend !== 'off' && (
+                    <div className="via" role="radiogroup" aria-label="Send from">
+                      <button type="button" role="radio" aria-checked={waVia === 'stagepay'} disabled={stagePaySend !== 'ok'} onClick={() => setWaVia('stagepay')}>
+                        <b>From StagePay’s WhatsApp</b><small>PDF and a View button, with delivered and read ticks</small>
+                      </button>
+                      <button type="button" role="radio" aria-checked={waVia === 'own'} onClick={() => setWaVia('own')}>
+                        <b>From my WhatsApp</b><small>Opens WhatsApp on this phone; you tap send</small>
+                      </button>
+                    </div>
+                  )}
+                  {stagePaySend === 'verify' && <p className="sec-sub" style={{ fontSize: 13, marginTop: 8 }}>To send from StagePay’s number, verify your business first. <Link href="/settings?panel=verify">Verify now</Link></p>}
+                  {stagePaySend === 'plan' && <p className="sec-sub" style={{ fontSize: 13, marginTop: 8 }}>Sending from StagePay’s number comes with Pro and Business. <Link href="/settings?panel=plan">See plans</Link></p>}
+                  {waVia === 'stagepay' ? (
+                    <>
+                      <label className="lbl" htmlFor="ni-send-phone-sp">Their WhatsApp number</label>
+                      <input id="ni-send-phone-sp" name="send_phone" className="in" type="tel" inputMode="tel" value={sendPhone} onChange={e => setSendPhone(e.target.value)} placeholder="+267 71 234 567" autoFocus />
+                      <p className="sec-sub" style={{ marginTop: 6, fontSize: 13 }}>It arrives from StagePay’s number with the invoice PDF. Reminders follow from the same number.</p>
+                    </>
+                  ) : sharing ? (
                   <p className="sec-sub" style={{ fontSize: 14 }}>Your phone’s share menu opens with the invoice PDF. Choose <b>WhatsApp</b>, then <b>{clientName}</b>{sendPhone ? <> ({sendPhone})</> : null}.</p>
                 ) : (
                   <>
@@ -1328,12 +1388,14 @@ export default function NewInvoiceClient({
                     <p className="sec-sub" style={{ marginTop: 6, fontSize: 13 }}>WhatsApp opens with the message ready. Tap send there.</p>
                   </>
                 )}
+                  </>
+                )}
                 {sendError && <p className="field-err" role="alert">{sendError}</p>}
                 <div className="sheet-actions">
                   <button type="button" className="btn ghost press" onClick={() => setSendOpen(false)} disabled={sending}>Not now</button>
                   <button type="button" className="btn primary press" onClick={handleSend}
-                    disabled={sending || (channel === 'email' ? !sendEmail.trim() : pdf.preparing || (!pdf.file && !sendPhone.trim()))}>
-                    {sending ? 'Sending…' : channel === 'email' ? 'Send email' : pdf.preparing ? 'Preparing PDF…' : pdf.file ? 'Share PDF' : 'Open in WhatsApp'}
+                    disabled={sending || (channel === 'email' ? !sendEmail.trim() : waVia === 'stagepay' ? !sendPhone.trim() : pdf.preparing || (!pdf.file && !sendPhone.trim()))}>
+                    {sending ? 'Sending…' : channel === 'email' ? 'Send email' : waVia === 'stagepay' ? 'Send on WhatsApp' : pdf.preparing ? 'Preparing PDF…' : pdf.file ? 'Share PDF' : 'Open in WhatsApp'}
                   </button>
                 </div>
               </>

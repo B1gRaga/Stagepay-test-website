@@ -3,7 +3,9 @@ import { createClient } from '@/lib/supabase/server'
 import { getAccount, accountProfileClient } from '@/lib/account'
 import NewInvoiceClient from '@/components/portal/NewInvoiceClient'
 import type { LastInvoice } from '@/components/portal/invoice-draft'
-import { FREE_MONTHLY_LIMIT, startOfMonthUtc, canBulkSend } from '@/lib/plans'
+import { FREE_MONTHLY_LIMIT, startOfMonthUtc, canBulkSend, stagePaySendState } from '@/lib/plans'
+import { isBusinessVerified } from '@/lib/verification'
+import { isWhatsAppConfigured } from '@/lib/whatsapp'
 
 export default async function NewInvoicePage({
   searchParams,
@@ -112,6 +114,11 @@ export default async function NewInvoicePage({
       knownItems={[...known.values()].slice(0, 80)}
       freeLeft={freeLeft}
       bulkSend={canBulkSend(profile?.plan)}
+      stagePaySend={stagePaySendState({
+        configured: isWhatsAppConfigured() && !!process.env.WHATSAPP_INVOICE_TEMPLATE,
+        plan: profile?.plan,
+        verified: await isBusinessVerified(account.accountId),
+      })}
       draftKey={sourceId ? null : `stagepay-invoice-draft:${account.userId}:${account.accountId}`}
     />
   )

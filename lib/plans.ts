@@ -29,6 +29,15 @@ export function canSendFromStagePay(plan: string | null | undefined) {
   return STAGEPAY_SEND_PLANS.includes((plan ?? 'free') as PlanId)
 }
 
+// Whether the send sheet can offer "From StagePay's WhatsApp", and if not, why:
+// 'ok', 'plan' (Free), 'verify' (business not verified yet) or 'off' (not set up).
+export type StagePaySend = 'ok' | 'plan' | 'verify' | 'off'
+export function stagePaySendState(opts: { configured: boolean; plan: string | null | undefined; verified: boolean }): StagePaySend {
+  if (!opts.configured) return 'off'
+  if (!canSendFromStagePay(opts.plan)) return 'plan'
+  return opts.verified ? 'ok' : 'verify'
+}
+
 // How long one payment covers. Paying for longer up front costs less per month.
 export type Months = 1 | 6 | 12
 

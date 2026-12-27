@@ -6,6 +6,8 @@ import { NextRequest } from 'next/server'
 // delivery webhook can follow it.
 
 const mockSend = vi.fn()
+const mockSchedule = vi.fn().mockResolvedValue(2)
+vi.mock('@/lib/reminder-schedule', () => ({ scheduleRemindersOnSend: (...a: unknown[]) => mockSchedule(...a) }))
 const sendsInserted: Record<string, unknown>[] = []
 const invoiceUpdates: Record<string, unknown>[] = []
 
@@ -23,15 +25,22 @@ vi.mock('@/lib/verification', async (orig) => ({
 vi.mock('@/lib/account', () => ({
   resolveAccount: async () => ({ userId: 'user-1', accountId: 'acct-1', role: 'owner' }),
   accountProfileClient: async () => ({
-    from: () => ({ select: () => ({ eq: () => ({ single: async () => ({ data: { firm_name: 'Thuto Tuition Centre', name: 'Neo', plan: 'pro' } }) }) }) }),
+    from: () => ({ select: () => ({ eq: () => ({ single: async () => ({ data: { firm_name: 'Thuto Tuition Centre', name: 'Neo', plan: 'pro', business_type: 'tuition_centre' } }) }) }) }),
   }),
 }))
 
-const invoice = { id: 'inv-1', status: 'draft', invoice_number: 'INV-202612-042', client_name: 'Owner', total: 1, currency: 'P', due_date: '2026-12-17', public_token: 'tok42' }
+let invoice: Record<string, unknown>
+const baseInvoice = { id: 'inv-1', status: 'draft', invoice_number: 'INV-202612-042', client_name: 'Owner', total: 1, currency: 'P', due_date: '2026-12-17', public_token: 'tok42', billed_for: 'Lesedi', project: 'December fees', invoice_payments: [] }
 const userClient = {
   from: () => ({
     select: () => ({ eq: () => ({ eq: () => ({ single: async () => ({ data: invoice }) }) }) }),
-    update: (row: Record<string, unknown>) => ({ eq: async () => { invoiceUpdates.push(row); return { error: null } } }),
+    update: (row: Record<string, unknown>) => {
+      invoiceUpdates.push(row)
+      const chain: Record<string, unknown> = {}
+      chain.eq = () => chain
+      chain.then = (ok: (v: unknown) => unknown) => Promise.resolve({ error: null }).then(ok)
+      return chain
+    },
   }),
 }
 vi.mock('@/lib/supabase/server', () => ({
@@ -51,6 +60,8 @@ describe('POST /api/whatsapp/send', () => {
   beforeEach(() => {
     mockSend.mockReset().mockResolvedValue({ messages: [{ id: 'wamid.42' }] })
     sendsInserted.length = 0; invoiceUpdates.length = 0
+    mockSchedule.mockClear()
+    invoice = { ...baseInvoice }
     vi.stubEnv('NEXT_PUBLIC_APP_URL', 'https://getstagepay.co')
     vi.stubEnv('WHATSAPP_INVOICE_TEMPLATE', 'invoice_notice')
     vi.stubEnv('WHATSAPP_INVOICE_PDF_TEMPLATE', 'invoice_notice_pdf')
@@ -67,7 +78,27 @@ describe('POST /api/whatsapp/send', () => {
       invoice_id: 'inv-1', user_id: 'acct-1', channel: 'whatsapp', recipient: '26775406331',
       status: 'sent', provider_message_id: 'wamid.42', created_by: 'user-1',
     })
-    expect(invoiceUpdates[0]).toEqual({ status: 'sent' })
+    // The first send dates the invoice, says it went from StagePay's number, and starts reminders.
+    expect(invoiceUpdates[0]).toMatchObject({ status: 'sent', sent_via: 'whatsapp' })
+    expect(typeof invoiceUpdates[0].sent_at).toBe('string')
+    expect(mockSchedule).toHaveBeenCalledWith('acct-1', 'inv-1', 'user-1')
+    // Same five values as a class send, including what it is for.
+    expect(mockSend.mock.calls[0][1].template.params).toEqual(['Thuto Tuition Centre', 'INV-202612-042', 'P1.00', 'Student: Lesedi · December fees', '17 Dec 2026'])
+  })
+
+  it('sending again leaves the invoice and its reminders alone', async () => {
+    invoice.status = 'sent'
+    await POST(post({ invoice_id: 'inv-1', to_phone: '75406331' }))
+    expect(mockSend).toHaveBeenCalledOnce()
+    expect(invoiceUpdates).toHaveLength(0)
+    expect(mockSchedule).not.toHaveBeenCalled()
+  })
+
+  it('refuses a cancelled invoice', async () => {
+    invoice.status = 'cancelled'
+    const res = await POST(post({ invoice_id: 'inv-1', to_phone: '75406331' }))
+    expect(res.status).toBe(400)
+    expect(mockSend).not.toHaveBeenCalled()
   })
 
   it('sends text and button only when the PDF template is not set', async () => {
