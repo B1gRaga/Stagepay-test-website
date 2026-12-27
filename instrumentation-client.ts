@@ -13,7 +13,13 @@ Sentry.init({
   replaysSessionSampleRate: 0.05,
   // Microsoft's link scanners (Outlook/Teams Safe Links) open shared links in a
   // headless browser that throws this on every page; it isn't a StagePay error.
-  ignoreErrors: [/Object Not Found Matching Id:\d+, MethodName:\w+, ParamCount:\d+/],
+  // The second: a page change with a view transition while the tab is in the
+  // background (the user just switched to WhatsApp). The browser skips the
+  // animation and the page still changes; nothing breaks.
+  ignoreErrors: [
+    /Object Not Found Matching Id:\d+, MethodName:\w+, ParamCount:\d+/,
+    /Transition was aborted because of invalid state/,
+  ],
 })
 
 // Replay (rrweb) is the largest part of Sentry and records every DOM change,
